@@ -119,74 +119,189 @@ ch_temps_c %>%
 # Snow ----
 
 ## Read in the data ----
-snow <- read_csv("~/Desktop/Workspace/Parks/data/parks_snow_2006_2023.csv")
+snow <- read_csv("~/Desktop/Workspace/Parks/data/parks_snow_2006_onwards.csv")
 
 ## Data wrangling ----
 # [1] "forest"  "beach"   "fen"     "shrub"   "wedge"   "polygon" "island" 
+snow <- snow %>% 
+  mutate(type = case_when(
+    site %in% c("Roberge Lake: Tree Island") ~ "island",
+    site %in% c("Broad: Riparian Forest","Broad: Spruce Forest","Owl: Spruce Forest","Mary Lake: Forest") ~ "forest",
+    site %in% c("Broad: Shrub") ~ "shrub",
+    site %in% c("Broad: Sedge Fen","Owl: Coastal Fen") ~ "fen",
+    site %in% c("Roberge Lake: Peat Plateau - Ice Wedge") ~ "wedge",
+    site %in% c("Roberge Lake: Peat Plateau - Polygon Center") ~ "polygon",
+    site %in% c("Broad: Coastal Beach Ridge","Owl: Coastal Beach Ridge") ~ "beach",
+    TRUE ~ NA
+  )) %>% 
+  filter(!is.na(type))
+
 snow %>% 
-  # filter(type == "forest") %>% 
   ggplot(aes(x = factor(year), y = depth)) +
   geom_boxplot() + 
   facet_wrap(~type, scale="free")
 
+boot_ci <- function(x, R = 2000, level = 0.95) {
+  x <- x[is.finite(x)]
+  if (length(x) < 2) return(c(lower = NA_real_, upper = NA_real_))
+  boot_means <- replicate(R, mean(sample(x, replace = TRUE)))
+  alpha <- (1 - level) / 2
+  as.numeric(quantile(boot_means, probs = c(alpha, 1 - alpha), names = FALSE))
+}
+
+plot_snow_by_ecosystem <- function(dat,
+                                   y = depth,
+                                   ecosystem = type,
+                                   x = year,
+                                   R = 2000,
+                                   level = 0.95,
+                                   colors = NULL,
+                                   ribbon_alpha = 0.25,
+                                   point_alpha = 0.15,
+                                   jitter_width = 0.15,
+                                   title = "Annual snow depth by ecosystem",
+                                   ylab = "Snow depth (cm)") {
+  # tidy-eval capture
+  y <- rlang::enquo(y)
+  ecosystem <- rlang::enquo(ecosystem)
+  x <- rlang::enquo(x)
+  
+  dat2 <- dat %>%
+    filter(!is.na(!!x), !is.na(!!y), !is.na(!!ecosystem))
+  
+  # annual summary per ecosystem
+  annual_summary <- dat2 %>%
+    group_by(!!ecosystem, !!x) %>%
+    summarise(
+      mean_y = mean(!!y, na.rm = TRUE),
+      ci = list(boot_ci(pick(!!y)[[1]], R = R, level = level)),
+      .groups = "drop"
+    ) %>%
+    mutate(
+      lower = map_dbl(ci, 1),
+      upper = map_dbl(ci, 2)
+    )
+  
+  p <- ggplot() +
+    geom_ribbon(
+      data = annual_summary,
+      aes(x = !!x, ymin = lower, ymax = upper, fill = !!ecosystem),
+      alpha = ribbon_alpha,
+      colour = NA
+    ) +
+    geom_line(
+      data = annual_summary,
+      aes(x = !!x, y = mean_y, colour = !!ecosystem),
+      linewidth = 1
+    ) +
+    geom_point(
+      data = dat2,
+      aes(x = !!x, y = !!y, colour = !!ecosystem),
+      alpha = point_alpha,
+      size = 2,
+      position = position_jitter(width = jitter_width, height = 0)
+    ) +
+    labs(title = title, x = "Year", y = ylab, colour = "Ecosystem", fill = "Ecosystem") +
+    theme_bw()
+  
+  # custom colors (named vector strongly recommended)
+  if (!is.null(colors)) {
+    p <- p +
+      scale_colour_manual(values = colors, drop = FALSE) +
+      scale_fill_manual(values = colors, drop = FALSE)
+  }
+  
+  p
+}
+
+my_cols <- c(
+  island = "#006100",
+  forest = "#228B22",
+  shrub = "#008B8B",
+  fen = "#D95F02",
+  wedge = "#7570B3",
+  polygon = "darkkhaki",
+  beach = "sandybrown"
+)
+
+plot_snow_by_ecosystem(
+  dat = snow,
+  colors = my_cols,
+  title = "Annual snow depth (all ecosystems)"
+)
+
+
+plots <- split(snow, snow$type) %>% 
+  purrr::imap(\(df, nm)
+              plot_snow_by_ecosystem(df, colors = my_cols, title = paste("Annual snow depth:", nm))
+  )
+
+plots$forest   # view one
+# or print in a loop
+purrr::walk(plots, print)
+
+
+
+
 ### Mean depth (all years != t) ----
+`%nin%` <- Negate(`%in%`)
 snow_mean <- snow %>% 
-  filter(year != !!curr_year) %>% 
+  filter(year %nin% c(curr_year,(curr_year - 1))) %>% 
   group_by(type) %>% 
   reframe(mean = mean(depth, na.rm = T))
 
 # # A tibble: 7 × 2
-# type        mean
-# <chr>       <dbl>
-# 1 beach     17.6 
-# 2 fen       41.6 
-# 3 forest    63.4 
-# 4 island    94.6 
-# 5 polygon   9.03
-# 6 shrub     85.8 
-# 7 wedge     35.2 
+# type     mean
+# <chr>   <dbl>
+# 1 beach   18.4 
+# 2 fen     41.8 
+# 3 forest  64.6 
+# 4 island  99.2 
+# 5 polygon  8.96
+# 6 shrub   86.4 
+# 7 wedge   35.0 
 
 ### Mean depth (year == t) ----
-snow_2023 <- snow %>% 
-  filter(year == !!curr_year) %>% 
+snow_2025 <- snow %>% 
+  filter(year %in% c(curr_year,(curr_year - 1))) %>% 
   group_by(type) %>% 
   reframe(mean = mean(depth, na.rm = T))
 
 # # A tibble: 7 × 2
-# type        mean
-# <chr>       <dbl>
-# 1 beach     31.8 
-# 2 fen       45.0 
-# 3 forest    78.0 
-# 4 island    141.  
-# 5 polygon   7.52
-# 6 shrub     90.5 
-# 7 wedge     30.8 
+# type      mean
+# <chr>    <dbl>
+# 1 beach    13.9 
+# 2 fen      48.5 
+# 3 forest   62.5 
+# 4 island  128.  
+# 5 polygon   5.82
+# 6 shrub    91.7 
+# 7 wedge    44.6 
 
 ### Join global and current year mean ----
 df_snow <- snow_mean %>% 
-  left_join(snow_2023, by = "type") %>% 
+  left_join(snow_2025, by = "type") %>% 
   rename(snow_mean = mean.x,
-         snow_2023 = mean.y) %>% 
+         snow_2025 = mean.y) %>% 
   rowwise() %>% 
-  mutate(percent_diff = ((snow_2023 - snow_mean)/snow_mean)*100)
+  mutate(percent_diff = ((snow_2025 - snow_mean)/snow_mean)*100)
 
 ## Stats ----
 ### Test (year == t) & control (year != t) datasets ----
-beach_tg <- snow %>% filter(type == "beach", year == !!curr_year, !is.na(depth)) %>% select(depth) %>% deframe()
-beach_cg <- snow %>% filter(type == "beach", year != !!curr_year, !is.na(depth)) %>% select(depth) %>% deframe()
-fen_tg <- snow %>% filter(type == "fen", year == !!curr_year, !is.na(depth)) %>% select(depth) %>% deframe()
-fen_cg <- snow %>% filter(type == "fen", year != !!curr_year, !is.na(depth)) %>% select(depth) %>% deframe()
-forest_tg <- snow %>% filter(type == "forest", year == !!curr_year, !is.na(depth)) %>% select(depth) %>% deframe()
-forest_cg <- snow %>% filter(type == "forest", year != !!curr_year, !is.na(depth)) %>% select(depth) %>% deframe()
-island_tg <- snow %>% filter(type == "island", year == !!curr_year, !is.na(depth)) %>% select(depth) %>% deframe()
-island_cg <- snow %>% filter(type == "island", year != !!curr_year, !is.na(depth)) %>% select(depth) %>% deframe()
-polygon_tg <- snow %>% filter(type == "polygon", year == !!curr_year, !is.na(depth)) %>% select(depth) %>% deframe()
-polygon_cg <- snow %>% filter(type == "polygon", year != !!curr_year, !is.na(depth)) %>% select(depth) %>% deframe()
-shrub_tg <- snow %>% filter(type == "shrub", year == !!curr_year, !is.na(depth)) %>% select(depth) %>% deframe()
-shrub_cg <- snow %>% filter(type == "shrub", year != !!curr_year, !is.na(depth)) %>% select(depth) %>% deframe()
-wedge_tg <- snow %>% filter(type == "wedge", year == !!curr_year, !is.na(depth)) %>% select(depth) %>% deframe()
-wedge_cg <- snow %>% filter(type == "wedge", year != !!curr_year, !is.na(depth)) %>% select(depth) %>% deframe()
+beach_tg <- snow %>% filter(type == "beach", year %in% c(curr_year,(curr_year - 1)), !is.na(depth)) %>% select(depth) %>% deframe()
+beach_cg <- snow %>% filter(type == "beach", year %nin% c(curr_year,(curr_year - 1)), !is.na(depth)) %>% select(depth) %>% deframe()
+fen_tg <- snow %>% filter(type == "fen", year %in% c(curr_year,(curr_year - 1)), !is.na(depth)) %>% select(depth) %>% deframe()
+fen_cg <- snow %>% filter(type == "fen", year %nin% c(curr_year,(curr_year - 1)), !is.na(depth)) %>% select(depth) %>% deframe()
+forest_tg <- snow %>% filter(type == "forest", year %in% c(curr_year,(curr_year - 1)), !is.na(depth)) %>% select(depth) %>% deframe()
+forest_cg <- snow %>% filter(type == "forest", year %nin% c(curr_year,(curr_year - 1)), !is.na(depth)) %>% select(depth) %>% deframe()
+island_tg <- snow %>% filter(type == "island", year %in% c(curr_year,(curr_year - 1)), !is.na(depth)) %>% select(depth) %>% deframe()
+island_cg <- snow %>% filter(type == "island", year %nin% c(curr_year,(curr_year - 1)), !is.na(depth)) %>% select(depth) %>% deframe()
+polygon_tg <- snow %>% filter(type == "polygon", year %in% c(curr_year,(curr_year - 1)), !is.na(depth)) %>% select(depth) %>% deframe()
+polygon_cg <- snow %>% filter(type == "polygon", year %nin% c(curr_year,(curr_year - 1)), !is.na(depth)) %>% select(depth) %>% deframe()
+shrub_tg <- snow %>% filter(type == "shrub", year %in% c(curr_year,(curr_year - 1)), !is.na(depth)) %>% select(depth) %>% deframe()
+shrub_cg <- snow %>% filter(type == "shrub", year %nin% c(curr_year,(curr_year - 1)), !is.na(depth)) %>% select(depth) %>% deframe()
+wedge_tg <- snow %>% filter(type == "wedge", year %in% c(curr_year,(curr_year - 1)), !is.na(depth)) %>% select(depth) %>% deframe()
+wedge_cg <- snow %>% filter(type == "wedge", year %nin% c(curr_year,(curr_year - 1)), !is.na(depth)) %>% select(depth) %>% deframe()
 
 ### Variance tests ----
 var.test(beach_cg, beach_tg)      # hetero
@@ -198,13 +313,18 @@ var.test(shrub_cg, shrub_tg)      # hetero
 var.test(wedge_cg, wedge_tg)      # hetero
 
 ### t-tests ----
-t.test(forest_cg, forest_tg, var.equal = FALSE)     # t = -13.542, df = 157.97, p-value < 2.2e-16
-t.test(island_cg, island_tg, var.equal = FALSE)     # t = -26.55, df = 73.336, p-value < 2.2e-16
-t.test(shrub_cg, shrub_tg, var.equal = FALSE)       # t = -3.3377, df = 42.596, p-value = 0.001761
-t.test(wedge_cg, wedge_tg, var.equal = FALSE)       # t = 3.6751, df = 44.703, p-value = 0.000634
-t.test(beach_cg, beach_tg, var.equal = FALSE)       # t = -4.668, df = 67.03, p-value = 1.506e-05
-t.test(fen_cg, fen_tg, var.equal = TRUE)            # t = -1.5322, df = 1611, p-value = 0.1257
-t.test(polygon_cg, polygon_tg, var.equal = FALSE)   # t = 2.2651, df = 37.458, p-value = 0.02938
+# snow accumlation sites: forest, tree island, shrub, wedge
+t.test(forest_cg, forest_tg, var.equal = FALSE)     # t = 2.2953, df = 443.85, p-value = 0.02218
+t.test(island_cg, island_tg, var.equal = FALSE)     # t = -14.697, df = 142.1, p-value < 2.2e-16
+t.test(shrub_cg, shrub_tg, var.equal = FALSE)       # t = -4.0644, df = 102.39, p-value = 9.462e-05
+t.test(wedge_cg, wedge_tg, var.equal = FALSE)       # t = -5.416, df = 40.771, p-value = 2.962e-06
+# wind swept: beach, fen, polygon
+t.test(beach_cg, beach_tg, var.equal = FALSE)       # t = 5.0751, df = 313.86, p-value = 6.645e-07
+t.test(fen_cg, fen_tg, var.equal = TRUE)            # t = -4.3751, df = 1002, p-value = 1.341e-05
+t.test(polygon_cg, polygon_tg, var.equal = FALSE)   # t = 5.9455, df = 57.914, p-value = 1.684e-07
+
+df_snow %>% filter(type %in% c("forest", "island", "shrub", "wedge"))
+df_snow %>% filter(type %nin% c("forest", "island", "shrub", "wedge"))
 
 #__________________________________-----
 # Needles ----
