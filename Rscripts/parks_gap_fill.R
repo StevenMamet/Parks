@@ -29,7 +29,7 @@ time_unit <- "hour"
 weather_station <- "CHURCHILL"
 data_output <- "./Parks/"
 location <- "parks"
-p <- c("parks_EnvCan_20050926_20241005")
+p <- c("parks_EnvCan")
 
 #______________________________----
 # Functions----
@@ -47,26 +47,79 @@ p1 <- df %>%
   geom_line(aes(y = mlk_temp_0_avg), color = col_pal[3]) +
   geom_line(aes(y = mlk_temp_80_avg), color = col_pal[2])
 
-p2 <- df %>% 
+p2 <- df %>%
+  filter(rlk_temp_150_avg < 40) %>% 
   ggplot(aes(x = date, y = rlk_temp_150_avg)) + geom_line(color = col_pal[1]) + 
   geom_line(aes(y = rlk_temp_0_avg), color = col_pal[3]) +
   geom_line(aes(y = rlk_temp_80_avg), color = col_pal[2])
 
 p1 / p2 
 
+# 2026-04-25: There was a few outliers
+df <- df %>% mutate(rlk_temp_150_avg = ifelse(rlk_temp_150_avg > 40, NA_real_, rlk_temp_150_avg))
+
 #______________________________----
 # 👾 Step 1: Environment Canada data ----
 # If recent data are needed, download here.
 # Otherwise, read in the existing data below
 
-# # Get the correct station ID, make a df using that ID and the time period of interest, and download
-# temp_df <- tibble(
-#   date = as_date(c(min(df$date), max(df$date)))
-# )
-# weather_df <- weather_download(temp_df, weather_station, time_zone, time_unit, location)
+existing_df <- tryCatch(
+  read_most_recent_weather(data_output, p, time_zone),
+  error = function(e) {
+    message("read_most_recent_weather() failed: ", conditionMessage(e))
+    NULL
+  }
+)
 
-# If already downloaded:
-weather_df <- read_most_recent_weather(data_output, p)
+if (is.null(existing_df)) {
+  # No file found — full download
+  message("No existing weather file found. Downloading full record...")
+  temp_df <- tibble::tibble(date = as.Date(c(min(df$date), max(df$date))))
+  weather_df <- weather_download(temp_df, weather_station, time_zone, time_unit, location)
+  
+} else {
+  # File found — check if it covers the full deployment period
+  target_end   <- as.Date(max(df$date, na.rm = TRUE))
+  existing_end <- as.Date(max(existing_df$datetime, na.rm = TRUE))
+  
+  message("Existing weather data ends: ", existing_end)
+  message("Deployment data ends:       ", target_end)
+  
+  if (existing_end >= target_end) {
+    message("Weather data is current. No download needed.")
+    weather_df <- existing_df
+    
+  } else {
+    # Gap detected — download only the missing window
+    gap_days <- as.numeric(target_end - existing_end)
+    message("Gap detected: ", gap_days, " days missing. Downloading ", 
+            existing_end - 2, " to ", target_end, "...")
+    
+    temp_df <- tibble::tibble(
+      date = as.Date(c(existing_end - 2, target_end))  # 2-day overlap for clean seam
+    )
+    new_df <- weather_download(temp_df, weather_station, time_zone, time_unit, location)
+    
+    # Append, deduplicate, resort
+    weather_df <- dplyr::bind_rows(existing_df, new_df) |>
+      dplyr::distinct(datetime, .keep_all = TRUE) |>
+      dplyr::arrange(datetime)
+    
+    # Save the combined file
+    save_dir  <- file.path(data_output, "data")
+    min_date  <- min(weather_df$datetime)
+    max_date  <- max(weather_df$datetime)
+    save_path <- sprintf(
+      "%s/%s_EnvCan_%s_%s.csv",
+      save_dir, location,
+      format(min_date, "%Y%m%d"),
+      format(max_date, "%Y%m%d")
+    )
+    if (!dir.exists(save_dir)) dir.create(save_dir, recursive = TRUE)
+    readr::write_csv(weather_df, save_path)
+    message("Combined file saved: ", save_path)
+  }
+}
 
 weather_df %>% ggplot(aes(x = as_datetime(datetime), y = station_temp)) + geom_line()
 
@@ -1129,16 +1182,6 @@ df_sum <- df %>%
   slice(2:(n()-1))# %>% 
   # ggplot(aes(x = YEAR, y = rlk_temp_150_avg)) + geom_line()
 
-# Function to extract slope and standard error from lm
-extract_slope <- function(df, var) {
-  model <- lm(reformulate("YEAR", response = "value"), data = df)  # Use "value" as response
-  coef_summary <- summary(model)$coefficients
-  tibble(
-    variable = var,  # Store actual variable name
-    slope = coef_summary["YEAR", "Estimate"],
-    se = coef_summary["YEAR", "Std. Error"]
-  )
-}
 
 # Compute slopes for each column starting from mlk_temp_150_avg
 slopes_df <- df_sum %>%
@@ -1237,28 +1280,6 @@ seasonal_avg <- df %>%
 library(ggplot2)
 library(dplyr)
 library(broom)
-
-# Function to compute regression trends per site and season
-compute_trend <- function(df, y_var) {
-  df %>%
-    group_by(season) %>%
-    group_map(~ {
-      model <- lm(reformulate("season_year", y_var), data = .x)
-      summary_model <- summary(model)
-      p_value <- coef(summary_model)["season_year", "Pr(>|t|)"]
-      
-      # Print p-values for debugging
-      message(paste("Season:", .x$season[1], "| Site:", y_var, "| p-value:", round(p_value, 4)))
-      
-      if (p_value < 0.05) {
-        augment(model) %>% 
-          mutate(season = .x$season[1], site = y_var)  # Retain season correctly
-      } else {
-        return(NULL)  # Return NULL if not significant
-      }
-    }) %>%
-    bind_rows()  # Combine all valid results
-}
 
 # Compute trends for both sites
 trend_rlk <- compute_trend(seasonal_avg %>% filter(season_year < 2024), "rlk_air")
