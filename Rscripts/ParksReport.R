@@ -12,7 +12,7 @@ library(scales)
 library(tidyverse)
 library(wesanderson)
 
-curr_year <- 2025
+curr_year <- 2026
 
 # Source functions
 source("~/Desktop/Workspace/earthwatch/R_functions/R_functions.R")
@@ -25,13 +25,43 @@ setwd("~/Desktop/Workspace/")
 
 ## Read in the data ----
 # ch <- read_csv("./Earthwatch/Churchill/data/microclimate_20000101_20221010_filled.csv", header = T)[-1]
+
+# 2026-12-27: Steve's note to future self: I filled both the LTEMS and Parks datasets separately
+# Need to merge and rename to use the most robust filled data
 microclimate <- read_latest_dated_file(
+  dir     = "./Parks/data/",
+  pattern = "^parks_microclimate_\\d{8}_\\d{8}_filled\\.csv$",
+  drop_first_col = TRUE
+)
+ch_microclimate <- read_latest_dated_file(
   dir     = "./Earthwatch/Churchill/data/",
   pattern = "^microclimate_\\d{8}_\\d{8}_filled\\.csv$",
   drop_first_col = TRUE
 )
 
-ch <- microclimate$data
+pc <- microclimate$data %>% rename(Date = date)
+ch <- ch_microclimate$data
+
+ch <- ch %>% left_join(pc, by = "Date")
+
+fix_names <- c("rlk150","rlkneg5","rlkneg10","rlkneg15","rlkneg20","rlkneg40","rlkneg80",
+  "mlk150","mlk0","mlkneg20","mlkneg40","mlkneg80")
+
+ch <- ch %>% select(-all_of(fix_names)) %>% 
+  rename(
+    rlk150 = rlk_temp_150_avg,
+    rlkneg5 = rlk_temp_5_avg,
+    rlkneg10 = rlk_temp_10_avg,
+    rlkneg15 = rlk_temp_15_avg,
+    rlkneg20 = rlk_temp_20_avg,
+    rlkneg40 = rlk_temp_40_avg,
+    rlkneg80 = rlk_temp_80_avg,
+    mlk150 = mlk_temp_150_avg,
+    mlk0 = mlk_temp_0_avg,
+    mlkneg20 = mlk_temp_20_avg,
+    mlkneg40 = mlk_temp_40_avg,
+    mlkneg80= mlk_temp_80_avg
+    )
 
 ## Data wrangling ----
 ### Format date, add seasons/season_year ----
@@ -43,6 +73,7 @@ ch <- ch %>%
                             month(Date) %in% c(6, 7, 8, 9) ~ "warm",
                             T ~ NA_character_
          ))
+  
 
 ch_temps_season <- ch %>% 
   group_by(season_year, season) %>% 
@@ -63,20 +94,20 @@ ch_annual <- ch %>%
   group_by(season_year) %>% 
   summarise(mean150 = mean(c(mlk150,rlk150), na.rm = T))
 
-mean2006_2024 <- ch_annual %>% 
+mean2006_2025 <- ch_annual %>% 
   filter(season_year >= 2006, season_year <= (!!curr_year - 1)) %>% 
   summarise(mean150 = mean(mean150, na.rm = T))
 
 mean_150 <- ch_annual %>% 
   filter(season_year == !!curr_year - 1) %>% 
-  mutate(diff = mean150 - pull(mean2006_2024))
+  mutate(diff = mean150 - pull(mean2006_2025))
 
 ch_annual %>% 
   filter(season_year >= 2006) %>% 
   ggplot(aes(x = season_year, y = mean150)) +
   geom_line() +
   geom_hline(
-    data = mean2006_2024,
+    data = mean2006_2025,
     aes(yintercept = mean150),
     linetype = "dashed"
   )
@@ -91,19 +122,21 @@ summary(rlk150c <- lm(rlk150 ~ season_year, data = ch_temps_c[-c(1,nrow(ch_temps
 
 #### Permafrost ----
 summary(mlkneg80w <- lm(mlkneg80 ~ season_year, data = ch_temps_w[-c(1,nrow(ch_temps_w)),]))     # ns
-summary(rlkneg80w <- lm(rlkneg80 ~ season_year, data = ch_temps_w[-c(1,nrow(ch_temps_w)),]))     # 2025 SIG
+summary(rlkneg80w <- lm(rlkneg80 ~ season_year, data = ch_temps_w[-c(1,nrow(ch_temps_w)),]))     # 2025|2026 SIG
 
-summary(mlkneg80c <- lm(mlkneg80 ~ season_year, data = ch_temps_c[-c(1,nrow(ch_temps_c)),]))     # ns
-summary(rlkneg80c <- lm(rlkneg80 ~ season_year, data = ch_temps_c[-c(1,nrow(ch_temps_c)),]))     # 2025 SIG
+summary(mlkneg80c <- lm(mlkneg80 ~ season_year, data = ch_temps_c[-c(1,nrow(ch_temps_c)),]))     # 2026 SIG
+summary(rlkneg80c <- lm(rlkneg80 ~ season_year, data = ch_temps_c[-c(1,nrow(ch_temps_c)),]))     # 2025|2026 SIG
+
+ch %>% ggplot(aes(x = Date, y = rlk150)) + geom_line()
 
 ch_temps_w %>% 
   ggplot(aes(x = season_year, y = mlk150)) + geom_line() + 
-  geom_line(aes(y = rlk150), color = "blue")
+  geom_line(aes(y = rlk150), color = "blue") +
+  labs(title = "Warm season air temperatures")
 
 ch_temps_w %>% 
   ggplot(aes(x = season_year, y = mlkneg80)) + geom_line() + 
   geom_line(aes(y = rlkneg80), color = "blue")
-
 
 ch_temps_c %>% 
   filter(season_year < !!curr_year) %>% 
@@ -125,13 +158,13 @@ snow <- read_csv("~/Desktop/Workspace/Parks/data/parks_snow_2006_onwards.csv")
 # [1] "forest"  "beach"   "fen"     "shrub"   "wedge"   "polygon" "island" 
 snow <- snow %>% 
   mutate(type = case_when(
-    site %in% c("Roberge Lake: Tree Island") ~ "island",
-    site %in% c("Broad: Riparian Forest","Broad: Spruce Forest","Owl: Spruce Forest","Mary Lake: Forest") ~ "forest",
-    site %in% c("Broad: Shrub") ~ "shrub",
-    site %in% c("Broad: Sedge Fen","Owl: Coastal Fen") ~ "fen",
-    site %in% c("Roberge Lake: Peat Plateau - Ice Wedge") ~ "wedge",
-    site %in% c("Roberge Lake: Peat Plateau - Polygon Center") ~ "polygon",
-    site %in% c("Broad: Coastal Beach Ridge","Owl: Coastal Beach Ridge") ~ "beach",
+    site %in% c("Roberge Island") ~ "island",
+    site %in% c("Mary Lake","Owl Spruce","Broad Riparian","Broad Spruce") ~ "forest",
+    site %in% c("Broad Shrub") ~ "shrub",
+    site %in% c("Owl Sedge","Broad Sedge") ~ "fen",
+    site %in% c("Roberge Wedge") ~ "wedge",
+    site %in% c("Roberge Crest") ~ "polygon",
+    site %in% c("Broad Ridge","Owl Ridge") ~ "beach",
     TRUE ~ NA
   )) %>% 
   filter(!is.na(type))
@@ -262,7 +295,7 @@ snow_mean <- snow %>%
 # 7 wedge   35.0 
 
 ### Mean depth (year == t) ----
-snow_2025 <- snow %>% 
+snow_2026 <- snow %>% 
   filter(year %in% c(curr_year,(curr_year - 1))) %>% 
   group_by(type) %>% 
   reframe(mean = mean(depth, na.rm = T))
@@ -280,11 +313,11 @@ snow_2025 <- snow %>%
 
 ### Join global and current year mean ----
 df_snow <- snow_mean %>% 
-  left_join(snow_2025, by = "type") %>% 
+  left_join(snow_2026, by = "type") %>% 
   rename(snow_mean = mean.x,
-         snow_2025 = mean.y) %>% 
+         snow_2026 = mean.y) %>% 
   rowwise() %>% 
-  mutate(percent_diff = ((snow_2025 - snow_mean)/snow_mean)*100)
+  mutate(percent_diff = ((snow_2026 - snow_mean)/snow_mean)*100)
 
 ## Stats ----
 ### Test (year == t) & control (year != t) datasets ----
@@ -304,24 +337,30 @@ wedge_tg <- snow %>% filter(type == "wedge", year %in% c(curr_year,(curr_year - 
 wedge_cg <- snow %>% filter(type == "wedge", year %nin% c(curr_year,(curr_year - 1)), !is.na(depth)) %>% select(depth) %>% deframe()
 
 ### Variance tests ----
-var.test(beach_cg, beach_tg)      # hetero
-var.test(fen_cg, fen_tg)          # homo
-var.test(forest_cg, forest_tg)    # hetero
-var.test(island_cg, island_tg)    # hetero
-var.test(polygon_cg, polygon_tg)  # hetero
-var.test(shrub_cg, shrub_tg)      # hetero
-var.test(wedge_cg, wedge_tg)      # hetero
+is_hetero <- function(x, y, alpha = 0.05) {
+  x <- na.omit(x)
+  y <- na.omit(y)
+  if (length(x) < 2 || length(y) < 2) return(NA)
+  var.test(x, y)$p.value < alpha
+}
+beach_boolean <- is_hetero(beach_cg, beach_tg)
+fen_boolean <- is_hetero(fen_cg, fen_tg)
+forest_boolean <- is_hetero(forest_cg, forest_tg)
+island_boolean <- is_hetero(island_cg, island_tg)
+polygon_boolean <- is_hetero(polygon_cg, polygon_tg)
+shrub_boolean <- is_hetero(shrub_cg, shrub_tg)
+wedge_boolean <- is_hetero(wedge_cg, wedge_tg)
 
 ### t-tests ----
 # snow accumlation sites: forest, tree island, shrub, wedge
-t.test(forest_cg, forest_tg, var.equal = FALSE)     # t = 2.2953, df = 443.85, p-value = 0.02218
-t.test(island_cg, island_tg, var.equal = FALSE)     # t = -14.697, df = 142.1, p-value < 2.2e-16
-t.test(shrub_cg, shrub_tg, var.equal = FALSE)       # t = -4.0644, df = 102.39, p-value = 9.462e-05
-t.test(wedge_cg, wedge_tg, var.equal = FALSE)       # t = -5.416, df = 40.771, p-value = 2.962e-06
+if(!is.na(forest_boolean)){t.test(forest_cg, forest_tg, var.equal = forest_boolean)}     # t = 2.2953, df = 443.85, p-value = 0.02218
+if(!is.na(island_boolean)){t.test(island_cg, island_tg, var.equal = island_boolean)}     # t = -14.697, df = 142.1, p-value < 2.2e-16
+if(!is.na(shrub_boolean)){t.test(shrub_cg, shrub_tg, var.equal = shrub_boolean)}       # t = -4.0644, df = 102.39, p-value = 9.462e-05
+if(!is.na(wedge_boolean)){t.test(wedge_cg, wedge_tg, var.equal = wedge_boolean)}       # t = -5.416, df = 40.771, p-value = 2.962e-06
 # wind swept: beach, fen, polygon
-t.test(beach_cg, beach_tg, var.equal = FALSE)       # t = 5.0751, df = 313.86, p-value = 6.645e-07
-t.test(fen_cg, fen_tg, var.equal = TRUE)            # t = -4.3751, df = 1002, p-value = 1.341e-05
-t.test(polygon_cg, polygon_tg, var.equal = FALSE)   # t = 5.9455, df = 57.914, p-value = 1.684e-07
+if(!is.na(beach_boolean)){t.test(beach_cg, beach_tg, var.equal = beach_boolean)}       # t = 5.0751, df = 313.86, p-value = 6.645e-07
+if(!is.na(fen_boolean)){t.test(fen_cg, fen_tg, var.equal = fen_boolean)}            # t = -4.3751, df = 1002, p-value = 1.341e-05
+if(!is.na(polygon_boolean)){t.test(polygon_cg, polygon_tg, var.equal = polygon_boolean)}   # t = 5.9455, df = 57.914, p-value = 1.684e-07
 
 df_snow %>% filter(type %in% c("forest", "island", "shrub", "wedge"))
 df_snow %>% filter(type %nin% c("forest", "island", "shrub", "wedge"))
@@ -364,94 +403,3 @@ t_df <- ch_temps_w %>%
   mutate(prop = (mean150 - mean(mean150)) / mean(mean150),
          rank = rank(-mean150))
 
-#__________________________________-----
-# Archived code ----
-
-# ## Export at 6 x 3.5
-# 
-# treed_cols <- rep(wes_palette("BottleRocket2")[4], 4)
-# disturbed_cols <- rep(wes_palette("FantasticFox1")[4], 3)
-# fen_cols <- wes_palette("FantasticFox1")[2]
-# treeless_cols <- rep(wes_palette("FantasticFox1")[3], 3)
-# col_pal <- c(treed_cols, disturbed_cols, fen_cols, treeless_cols)
-# col_pal2 <- c(treed_cols[1], disturbed_cols[1], fen_cols[1], treeless_cols[1])
-# 
-# # Warm
-# jpeg("~/Desktop/Workspace/Earthwatch/Churchill/figures/warmT_2022.jpg", width = 5, height = 7, units = "in", res = 300)
-# par(xpd = F)
-# par(mar = c(2,2,1,1), oma = c(2,2,0,0))
-# par(mfrow = c(3,1))
-# ## Air T
-# matplot(ch_temps_w$season_year[-c(1,23)], ch_temps_w[-c(1,23),c(3:6,8:14)], 
-#         type = "l", col = col_pal, 
-#         lty = 1, ylab = "", xlab = "", ylim = c(6,15))
-# mtext("Air (°C)", side = 2, line = 2.5, cex = 0.7)
-# abline(coef(bwp150w), lty=2, col = wes_palette("FantasticFox1")[4])
-# ## Grd T
-# matplot(ch_temps_w$season_year[-c(1,23)], ch_temps_w[-c(1,23),c(16:19,21:27)], 
-#         type = "l", col = col_pal, 
-#         lty = 1, ylab = "", xlab = "", ylim = c(5,14))
-# mtext("Ground surface (°C)", side = 2, line = 2.5, cex = 0.7)
-# abline(coef(ppd0w), lty=2, col = wes_palette("FantasticFox1")[3])
-# abline(coef(wsu0w), lty=2, col = wes_palette("BottleRocket2")[4])
-# abline(coef(bfr0w), lty=2, col = wes_palette("BottleRocket2")[4])
-# abline(coef(pfr0w), lty=2, col = wes_palette("BottleRocket2")[4])
-# ## -80 T
-# matplot(ch_temps_w$season_year[-c(1,23)], ch_temps_w[-c(1,23),c(28:31,33:39)], type = "l", 
-#         col = col_pal, 
-#         lty = 1, ylab = "", xlab = "", ylim = c(-2,12))
-# mtext("Subsurface (°C)", side = 2, line = 2.5, cex = 0.7)
-# mtext("Year", side = 1, line = 2.5, cex = 0.7)
-# abline(coef(ppaneg80w), lty=2, col = wes_palette("FantasticFox1")[3])
-# abline(coef(fenneg80w), lty=2, col = wes_palette("FantasticFox1")[2])
-# abline(coef(wsuneg80w), lty=2, col = wes_palette("BottleRocket2")[4])
-# abline(coef(pfrneg80w), lty=2, col = wes_palette("FantasticFox1")[4])
-# abline(coef(bwpneg80w), lty=2, col = wes_palette("FantasticFox1")[4])
-# 
-# par(xpd = NA)
-# legend(2004,12, c("Treed","Fen","Disturbed","Treeless"), 
-#        col = col_pal2, 
-#        horiz = T, lty = 1, cex = 1, bty = "n", y.intersp = 1, text.width = 2)
-# dev.off()
-# 
-# # Cool
-# jpeg("~/Desktop/Workspace/Earthwatch/Churchill/figures/coolT_2022.jpg", width = 5, height = 7, units = "in", res = 300)
-# par(xpd = F)
-# par(mar = c(2,2,1,1), oma = c(2,2,0,0))
-# par(mfrow = c(3,1))
-# ## Air T
-# matplot(ch_temps_c$season_year[-c(1,23,24)], ch_temps_c[-c(1,23,24),c(3:6,8:14)], 
-#         type = "l", col = col_pal, 
-#         lty = 1, ylab = "", xlab = "", ylim = c(-16.5,-9))
-# mtext("Air (°C)", side = 2, line = 2.5, cex = 0.7)
-# ## Grd T
-# matplot(ch_temps_c$season_year[-c(1,23,24)], ch_temps_c[-c(1,23,24),c(16:19,21:27)], 
-#         type = "l", col = col_pal, 
-#         lty = 1, ylab = "", xlab = "", ylim = c(-16,1))
-# mtext("Ground surface (°C)", side = 2, line = 2.5, cex = 0.7)
-# abline(coef(tun0c), lty=2, col = wes_palette("FantasticFox1")[3])
-# abline(coef(ppa0c), lty=2, col = wes_palette("FantasticFox1")[3])
-# abline(coef(ppd0c), lty=2, col = wes_palette("FantasticFox1")[3])
-# abline(coef(tis0c), lty=2, col = wes_palette("BottleRocket2")[4])
-# abline(coef(airp0c), lty=2, col = wes_palette("BottleRocket2")[4])
-# abline(coef(bfr0c), lty=2, col = wes_palette("BottleRocket2")[4])
-# abline(coef(pfr0c), lty=2, col = wes_palette("BottleRocket2")[4])
-# abline(coef(fen0c), lty=2, col = wes_palette("FantasticFox1")[2])
-# ## -80 T
-# matplot(ch_temps_c$season_year[-c(1,23,24)], ch_temps_c[-c(1,23,24),c(28:31,33:39)], type = "l", 
-#         col = col_pal, 
-#         lty = 1, ylab = "", xlab = "", ylim = c(-9,4))
-# mtext("Subsurface (°C)", side = 2, line = 2.5, cex = 0.7)
-# mtext("Year", side = 1, line = 2.5, cex = 0.7)
-# abline(coef(ppaneg80c), lty=2, col = wes_palette("FantasticFox1")[3])
-# abline(coef(fenneg80c), lty=2, col = wes_palette("FantasticFox1")[2])
-# abline(coef(tisneg80c), lty=2, col = wes_palette("BottleRocket2")[4])
-# abline(coef(bfrneg80c), lty=2, col = wes_palette("FantasticFox1")[4])
-# abline(coef(pfrneg80c), lty=2, col = wes_palette("FantasticFox1")[4])
-# abline(coef(bwpneg80c), lty=2, col = wes_palette("FantasticFox1")[4])
-# 
-# par(xpd = NA)
-# legend(2004,4, c("Treed","Fen","Disturbed","Treeless"), 
-#        col = col_pal2, 
-#        horiz = T, lty = 1, cex = 1, bty = "n", y.intersp = 1, text.width = 2)
-# dev.off()

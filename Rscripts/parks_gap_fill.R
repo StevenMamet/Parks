@@ -56,7 +56,12 @@ p2 <- df %>%
 p1 / p2 
 
 # 2026-04-25: There was a few outliers
-df <- df %>% mutate(rlk_temp_150_avg = ifelse(rlk_temp_150_avg > 40, NA_real_, rlk_temp_150_avg))
+df <- df %>% 
+  mutate(
+    rlk_temp_150_avg = ifelse(rlk_temp_150_avg > 40 | year >= 2021, NA_real_, rlk_temp_150_avg),
+    rlk_temp_150_min = ifelse(rlk_temp_150_min > 40 | year >= 2021, NA_real_, rlk_temp_150_min),
+    rlk_temp_150_max = ifelse(rlk_temp_150_max > 40 | year >= 2021, NA_real_, rlk_temp_150_max)
+    )
 
 #______________________________----
 # 👾 Step 1: Environment Canada data ----
@@ -121,11 +126,22 @@ if (is.null(existing_df)) {
   }
 }
 
-weather_df %>% ggplot(aes(x = as_datetime(datetime), y = station_temp)) + geom_line()
+# weather_df %>% ggplot(aes(x = as_datetime(datetime), y = station_temp)) + geom_line()
 
-df <- weather_join(weather_df, df)
+df <- weather_join(weather_df, df) %>% 
+  mutate(station_temp = ifelse(is.na(station_temp), mlk_temp_150_avg, station_temp))
 
-df %>% ggplot(aes(x = as_datetime(date), y = mean.150)) + geom_line()
+df %>% 
+  ggplot(aes(x = as_datetime(date), y = station_temp)) + 
+  geom_line() + 
+  geom_line(aes(y = mlk_temp_150_avg), color = "blue") +
+  geom_line(aes(y = rlk_temp_150_avg), color = "green")
+
+weather_df %>% 
+  mutate(date = as_date(datetime)) %>% 
+  summarise(mean_temp = mean(station_temp, na.rm = TRUE), .by = date) %>% 
+  ggplot(aes(x = date, y = mean_temp)) +
+  geom_line()
 
 #______________________________----
 # 🫶 Step 2: Fill missing air temperatures ----
@@ -133,19 +149,21 @@ df %>% ggplot(aes(x = as_datetime(date), y = mean.150)) + geom_line()
 # Now can fill each month using EnvCan
 # Select columns that match the criteria
 air_t_cols <- df %>%
-  select(matches("150"), -matches("neg150"), -matches("hum")) %>%
+  select(matches("150"), matches("rlk_temp_15_avg"), -matches("neg150"), -matches("hum")) %>%
   names()
 
 df %>%
   mutate(month = as.integer(month(date))) %>%
   group_by(month) %>%
   nest() %>%
-  mutate(has_fill_var = map_lgl(data, ~ "mean.150" %in% colnames(.x))) %>%
+  mutate(has_fill_var = map_lgl(data, ~ "station_temp" %in% colnames(.x))) %>%
   select(month, has_fill_var)
 
-df <- df %>%
-  mutate(mean.150 = ifelse(is.na(mean.150), mean(mean.150, na.rm = TRUE), mean.150)) %>% 
-  mutate(mean.150 = as.numeric(mean.150))
+# df <- df %>%
+#   mutate(mean.150 = ifelse(is.na(mean.150), mean(mean.150, na.rm = TRUE), mean.150)) %>% 
+#   mutate(mean.150 = as.numeric(mean.150))
+
+df <- df %>% mutate(mean.150 = as.numeric(station_temp))
 
 # Fill missing values using linear models
 df <- df %>%
@@ -163,9 +181,8 @@ df %>% ggplot(aes(x = date, y = !!sym(air_t_cols[1]))) + geom_line()
 df %>% ggplot(aes(x = date, y = !!sym(air_t_cols[2]))) + geom_line()
 df %>% ggplot(aes(x = date, y = !!sym(air_t_cols[3]))) + geom_line()
 df %>% ggplot(aes(x = date, y = !!sym(air_t_cols[4]))) + geom_line()
-df %>% ggplot(aes(x = date, y = tsclean(!!sym(air_t_cols[5])))) + geom_line()
-df %>% mutate(rlk_temp_150_min = ifelse(rlk_temp_150_min < -40, -40, rlk_temp_150_min)) %>% 
-  ggplot(aes(x = date, y = tsclean(!!sym(air_t_cols[6])))) + geom_line()
+df %>% ggplot(aes(x = date, y = !!sym(air_t_cols[5]))) + geom_line()
+df %>% ggplot(aes(x = date, y = !!sym(air_t_cols[6]))) + geom_line()
 
 df <- df %>% 
   mutate(
@@ -1151,13 +1168,20 @@ df %>%
   geom_line(aes(y = mlk_temp_80_avg), color = col_pal[5])
 
 df %>% 
-  ggplot(aes(x = date, y = rlk_temp_150_avg)) + geom_line(color = col_pal[1]) + 
-  geom_line(aes(y = rlk_temp_0_avg), color = col_pal[2]) +
+  ggplot(aes(x = date, y = rlk_temp_150_avg)) + 
+  geom_line(color = col_pal[1]) + 
+  geom_line(aes(y = rlk_temp_0_avg),   color = col_pal[2]) +
   geom_line(aes(y = rlk_temp_2p5_avg), color = col_pal[3]) +
-  geom_line(aes(y = rlk_temp_5_avg), color = col_pal[4]) +
-  geom_line(aes(y = rlk_temp_10_avg), color = col_pal[5]) +
-  geom_line(aes(y = rlk_temp_40_avg), color = col_pal[6]) +
-  geom_line(aes(y = rlk_temp_80_avg), color = col_pal[7])
+  geom_line(aes(y = rlk_temp_5_avg),   color = col_pal[4]) +
+  geom_line(aes(y = rlk_temp_10_avg),  color = col_pal[5]) +
+  geom_line(aes(y = rlk_temp_40_avg),  color = col_pal[6]) +
+  geom_line(aes(y = rlk_temp_80_avg),  color = col_pal[7])
+
+df %>% 
+  ggplot(aes(x = as_datetime(date), y = station_temp)) + 
+  geom_line() + 
+  geom_line(aes(y = mlk_temp_150_avg), color = "blue") +
+  geom_line(aes(y = rlk_temp_150_avg), color = "green")
 
 ## Generate the date range
 min_date <- min(df$date)
@@ -1294,12 +1318,12 @@ if (nrow(trend_df) == 0) {
 } else {
   # Now plot with regression lines where significant
   p <- seasonal_avg %>%
-    filter(season_year < 2024) %>%
+    filter(season_year < 2026) %>%
     pivot_longer(cols = c(mlk_air, rlk_air), names_to = "site", values_to = "temp") %>%
     ggplot(aes(x = season_year, y = temp, color = season)) +
     geom_line() + geom_point() +
     theme_bw() +
-    ylim(-20,25) + 
+    ylim(-25,25) + 
     labs(x = "Year", y = "Temperature (°C)", color = "Season") +
     theme(legend.position = "top") +
     facet_wrap(~site, scales = "free_y")
