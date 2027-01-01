@@ -12,13 +12,16 @@ library(scales)
 library(tidyverse)
 library(wesanderson)
 
-curr_year <- 2026
+curr_date <- gsub("-","",Sys.Date())
+curr_year <- 2026 # Reporting year
 
 # Source functions
 source("~/Desktop/Workspace/earthwatch/R_functions/R_functions.R")
 
 # Set working directory
 setwd("~/Desktop/Workspace/")
+
+visual_output <- "./Parks/figures"
 
 #__________________________________-----
 # Microclimate ----
@@ -39,10 +42,9 @@ ch_microclimate <- read_latest_dated_file(
   drop_first_col = TRUE
 )
 
-pc <- microclimate$data %>% rename(Date = date)
-ch <- ch_microclimate$data
-
-ch <- ch %>% left_join(pc, by = "Date")
+# Tidy and join the datasets
+pc <- microclimate$data %>% rename(Date = date); ch <- ch_microclimate$data
+ch <- ch %>% full_join(pc, by = "Date")
 
 fix_names <- c("rlk150","rlkneg5","rlkneg10","rlkneg15","rlkneg20","rlkneg40","rlkneg80",
   "mlk150","mlk0","mlkneg20","mlkneg40","mlkneg80")
@@ -74,7 +76,7 @@ ch <- ch %>%
                             T ~ NA_character_
          ))
   
-
+# Seasonal means
 ch_temps_season <- ch %>% 
   group_by(season_year, season) %>% 
   summarise(across(ends_with(c("airp150","bsw150","tis150","wsu150","mlk150","fen150","bfr150","pfr150",
@@ -95,7 +97,8 @@ ch_annual <- ch %>%
   summarise(mean150 = mean(c(mlk150,rlk150), na.rm = T))
 
 mean2006_2025 <- ch_annual %>% 
-  filter(season_year >= 2006, season_year <= (!!curr_year - 1)) %>% 
+  # filter(season_year >= 2006, season_year <= (!!curr_year - 1)) %>% 
+  filter(season_year >= 2006) %>% 
   summarise(mean150 = mean(mean150, na.rm = T))
 
 mean_150 <- ch_annual %>% 
@@ -113,40 +116,79 @@ ch_annual %>%
   )
 
 ### Regressions ----
-#### Air ----
-summary(mlk150w <- lm(mlk150 ~ season_year, data = ch_temps_w[-c(1,nrow(ch_temps_w)),]))     # ns
-summary(rlk150w <- lm(rlk150 ~ season_year, data = ch_temps_w[-c(1,nrow(ch_temps_w)),]))     # ns
+# 1. Is 2026 complete? Expect about 243 cool days and 122 warm days
+ch %>%
+  filter(season_year == 2026) %>%
+  group_by(season) %>%
+  summarise(first = min(Date), last = max(Date),
+            across(c(mlk150, rlk150, mlkneg80, rlkneg80), ~ sum(!is.na(.x))))
 
-summary(mlk150c <- lm(mlk150 ~ season_year, data = ch_temps_c[-c(1,nrow(ch_temps_c)),]))     # ns
-summary(rlk150c <- lm(rlk150 ~ season_year, data = ch_temps_c[-c(1,nrow(ch_temps_c)),]))     # ns
+# 2. Trends, 2005-2026
+trend <- function(df, var) {
+  d <- df %>% filter(season_year >= 2005, season_year <= curr_year, !is.na(.data[[var]]))
+  m <- lm(reformulate("season_year", var), data = d)
+  tibble(var = var, n = nrow(d), first = min(d$season_year), last = max(d$season_year),
+         per_decade = coef(m)[[2]] * 10,
+         p = summary(m)$coefficients[2, 4])
+}
+vars <- c("mlk150", "rlk150", "mlkneg80", "rlkneg80")
+bind_rows(
+  warm = map_dfr(vars, \(v) trend(ch_temps_w, v)),
+  cool = map_dfr(vars, \(v) trend(ch_temps_c, v)),
+  .id = "season"
+)
 
-#### Permafrost ----
-summary(mlkneg80w <- lm(mlkneg80 ~ season_year, data = ch_temps_w[-c(1,nrow(ch_temps_w)),]))     # ns
-summary(rlkneg80w <- lm(rlkneg80 ~ season_year, data = ch_temps_w[-c(1,nrow(ch_temps_w)),]))     # 2025|2026 SIG
-
-summary(mlkneg80c <- lm(mlkneg80 ~ season_year, data = ch_temps_c[-c(1,nrow(ch_temps_c)),]))     # 2026 SIG
-summary(rlkneg80c <- lm(rlkneg80 ~ season_year, data = ch_temps_c[-c(1,nrow(ch_temps_c)),]))     # 2025|2026 SIG
-
-ch %>% ggplot(aes(x = Date, y = rlk150)) + geom_line()
+# 3. Annual air temperature compared with the 2006-2026 mean
+ch_annual %>%
+  filter(season_year >= 2006, season_year <= curr_year) %>%
+  mutate(diff = mean150 - mean(mean150)) %>%
+  filter(season_year >= 2024)
 
 ch_temps_w %>% 
   ggplot(aes(x = season_year, y = mlk150)) + geom_line() + 
   geom_line(aes(y = rlk150), color = "blue") +
-  labs(title = "Warm season air temperatures")
+  labs(
+    title = "Warm season air temperatures", 
+    subtitle = "Mary Lake = black, Roberge Lake = blue",
+    x = "Season year",
+    y = expression(paste("Temperature (", degree, "C)"))) +
+  theme_bw()
+ggsave(sprintf("%s/parks_warm_air_temps_%s.png", visual_output, curr_year), height = 5, width = 6, dpi = 300, units = "in")
 
 ch_temps_w %>% 
   ggplot(aes(x = season_year, y = mlkneg80)) + geom_line() + 
-  geom_line(aes(y = rlkneg80), color = "blue")
+  geom_line(aes(y = rlkneg80), color = "blue") +
+  labs(
+    title = "Warm season subsurface temperatures", 
+    subtitle = "Mary Lake = black, Roberge Lake = blue",
+    x = "Season year",
+    y = expression(paste("Temperature (", degree, "C)"))) +
+  theme_bw()
+ggsave(sprintf("%s/parks_warm_subsurface_temps_%s.png", visual_output, curr_year), height = 5, width = 6, dpi = 300, units = "in")
 
 ch_temps_c %>% 
   filter(season_year < !!curr_year) %>% 
   ggplot(aes(x = season_year, y = mlk150)) + geom_line() + 
-  geom_line(aes(y = rlk150), color = "blue")
+  geom_line(aes(y = rlk150), color = "blue") +
+  labs(
+    title = "Cool season air temperatures", 
+    subtitle = "Mary Lake = black, Roberge Lake = blue",
+    x = "Season year",
+    y = expression(paste("Temperature (", degree, "C)"))) +
+  theme_bw()
+ggsave(sprintf("%s/parks_cool_air_temps_%s.png", visual_output, curr_year), height = 5, width = 6, dpi = 300, units = "in")
 
 ch_temps_c %>% 
   filter(season_year < !!curr_year) %>% 
   ggplot(aes(x = season_year, y = mlkneg80)) + geom_line() + 
-  geom_line(aes(y = rlkneg80), color = "blue")
+  geom_line(aes(y = rlkneg80), color = "blue") +
+  labs(
+    title = "Cool season subsurface temperatures", 
+    subtitle = "Mary Lake = black, Roberge Lake = blue",
+    x = "Season year",
+    y = expression(paste("Temperature (", degree, "C)"))) +
+  theme_bw()
+ggsave(sprintf("%s/parks_col_subsurface_temps_%s.png", visual_output, curr_year), height = 5, width = 6, dpi = 300, units = "in")
 
 #__________________________________-----
 # Snow ----
@@ -170,9 +212,13 @@ snow <- snow %>%
   filter(!is.na(type))
 
 snow %>% 
-  ggplot(aes(x = factor(year), y = depth)) +
+  ggplot(aes(x = factor(year), y = depth)) + 
   geom_boxplot() + 
-  facet_wrap(~type, scale="free")
+  facet_wrap(~type, scales = "free") + 
+  theme_bw() + 
+  labs(x = "Year", y = "Depth (cm)") + 
+  scale_x_discrete(breaks = function(x) x[seq(1, length(x), by = 2)])
+ggsave(sprintf("%s/parks_snow_depths_%s.png", visual_output, curr_year), height = 5, width = 14, dpi = 300, units = "in")
 
 boot_ci <- function(x, R = 2000, level = 0.95) {
   x <- x[is.finite(x)]
@@ -232,7 +278,7 @@ plot_snow_by_ecosystem <- function(dat,
       aes(x = !!x, y = !!y, colour = !!ecosystem),
       alpha = point_alpha,
       size = 2,
-      position = position_jitter(width = jitter_width, height = 0)
+      position = position_jitter(width = jitter_width, height = 0, seed = 123)
     ) +
     labs(title = title, x = "Year", y = ylab, colour = "Ecosystem", fill = "Ecosystem") +
     theme_bw()
@@ -263,16 +309,35 @@ plot_snow_by_ecosystem(
   title = "Annual snow depth (all ecosystems)"
 )
 
-
 plots <- split(snow, snow$type) %>% 
   purrr::imap(\(df, nm)
               plot_snow_by_ecosystem(df, colors = my_cols, title = paste("Annual snow depth:", nm))
   )
 
+# out_dir <- "figures/snow_depth"
+# dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
+
+# one file per ecosystem
+purrr::iwalk(plots, \(p, nm) {
+  ggsave(
+    filename = file.path(visual_output, paste0("snow_depth_", nm, sprintf("_%s.png", curr_year))),
+    plot = p,
+    width = 8, height = 5, units = "in", dpi = 300
+  )
+})
+
 plots$forest   # view one
 # or print in a loop
 purrr::walk(plots, print)
 
+p_all <- plot_snow_by_ecosystem(
+  dat = snow,
+  colors = my_cols,
+  title = "Annual snow depth (all ecosystems)"
+)
+
+ggsave(file.path(visual_output, sprintf("snow_depth_all_%s.png", curr_year)), p_all,
+       width = 6, height = 5, units = "in", dpi = 300)
 
 
 
@@ -336,31 +401,16 @@ shrub_cg <- snow %>% filter(type == "shrub", year %nin% c(curr_year,(curr_year -
 wedge_tg <- snow %>% filter(type == "wedge", year %in% c(curr_year,(curr_year - 1)), !is.na(depth)) %>% select(depth) %>% deframe()
 wedge_cg <- snow %>% filter(type == "wedge", year %nin% c(curr_year,(curr_year - 1)), !is.na(depth)) %>% select(depth) %>% deframe()
 
-### Variance tests ----
-is_hetero <- function(x, y, alpha = 0.05) {
-  x <- na.omit(x)
-  y <- na.omit(y)
-  if (length(x) < 2 || length(y) < 2) return(NA)
-  var.test(x, y)$p.value < alpha
+### Welsh tests ----
+welch <- function(cg, tg) {
+  if (length(cg) < 2 || length(tg) < 2) return(NA)
+  t.test(cg, tg)
 }
-beach_boolean <- is_hetero(beach_cg, beach_tg)
-fen_boolean <- is_hetero(fen_cg, fen_tg)
-forest_boolean <- is_hetero(forest_cg, forest_tg)
-island_boolean <- is_hetero(island_cg, island_tg)
-polygon_boolean <- is_hetero(polygon_cg, polygon_tg)
-shrub_boolean <- is_hetero(shrub_cg, shrub_tg)
-wedge_boolean <- is_hetero(wedge_cg, wedge_tg)
 
-### t-tests ----
-# snow accumlation sites: forest, tree island, shrub, wedge
-if(!is.na(forest_boolean)){t.test(forest_cg, forest_tg, var.equal = forest_boolean)}     # t = 2.2953, df = 443.85, p-value = 0.02218
-if(!is.na(island_boolean)){t.test(island_cg, island_tg, var.equal = island_boolean)}     # t = -14.697, df = 142.1, p-value < 2.2e-16
-if(!is.na(shrub_boolean)){t.test(shrub_cg, shrub_tg, var.equal = shrub_boolean)}       # t = -4.0644, df = 102.39, p-value = 9.462e-05
-if(!is.na(wedge_boolean)){t.test(wedge_cg, wedge_tg, var.equal = wedge_boolean)}       # t = -5.416, df = 40.771, p-value = 2.962e-06
-# wind swept: beach, fen, polygon
-if(!is.na(beach_boolean)){t.test(beach_cg, beach_tg, var.equal = beach_boolean)}       # t = 5.0751, df = 313.86, p-value = 6.645e-07
-if(!is.na(fen_boolean)){t.test(fen_cg, fen_tg, var.equal = fen_boolean)}            # t = -4.3751, df = 1002, p-value = 1.341e-05
-if(!is.na(polygon_boolean)){t.test(polygon_cg, polygon_tg, var.equal = polygon_boolean)}   # t = 5.9455, df = 57.914, p-value = 1.684e-07
+welch(forest_cg, forest_tg)
+welch(shrub_cg, shrub_tg)
+welch(beach_cg, beach_tg)
+welch(fen_cg, fen_tg)
 
 df_snow %>% filter(type %in% c("forest", "island", "shrub", "wedge"))
 df_snow %>% filter(type %nin% c("forest", "island", "shrub", "wedge"))
